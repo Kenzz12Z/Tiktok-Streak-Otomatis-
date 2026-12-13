@@ -1,0 +1,7 @@
+# Daftar link video TikTok untuk dikirim ke chat streak (1 link per baris).
+# Baris kosong dan baris yang diawali '#' akan diabaikan.
+# Ganti contoh di bawah ini dengan link video TikTok pilihan kamu:
+
+https://www.tiktok.com/@tiktok/video/7106594312292453675
+https://www.tiktok.com/@tiktok/video/7000000000000000001
+https://www.tiktok.com/@tiktok/video/7000000000000000002

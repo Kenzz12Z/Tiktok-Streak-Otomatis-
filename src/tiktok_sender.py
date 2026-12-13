@@ -1,0 +1,511 @@
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import re
+import tempfile
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterator
+
+from .config import AppConfig, Recipient
+from .state import AppState
+
+TIKTOK_MESSAGES_URL = "https://www.tiktok.com/messages"
+
+CHAT_LIST_ITEM_SELECTORS = [
+    '[data-e2e="chat-list-item"]',
+    'div[class*="DivItemWrapper"]',
+    'div[class*="ChatListItem"]',
+    'div[role="listitem"]',
+]
+
+MESSAGE_INPUT_SELECTORS = [
+    '[data-e2e="message-input-area"] [contenteditable="true"]',
+    'div[contenteditable="true"][role="textbox"]',
+    '.public-DraftEditor-content[contenteditable="true"]',
+    'div[contenteditable="true"]',
+    'textarea[placeholder*="Send a message"]',
+    'textarea[placeholder*="Kirim pesan"]',
+    "textarea",
+]
+
+SEND_BUTTON_SELECTORS = [
+    '[data-e2e="message-send"]',
+    'button[aria-label*="Send"]',
+    'button[aria-label*="Kirim"]',
+    'svg[class*="Send"]',
+]
+
+CAPTCHA_SELECTORS = [
+    "#captcha_container",
+    ".captcha_verify_container",
+    '[id*="captcha"]',
+    '[class*="captcha-verify"]',
+    'iframe[src*="captcha"]',
+    'iframe[src*="verify"]',
+]
+
+
+class ManualActionRequiredError(RuntimeError):
+    """Muncul saat TikTok meminta login ulang atau verifikasi/CAPTCHA manual."""
+
+
+@dataclass
+class SendSummary:
+    date_str: str
+    sent: list[str]
+    skipped: list[str]
+    failed: list[tuple[str, str]]
+    manual_action_required: str = ""
+
+    @property
+    def has_errors(self) -> bool:
+        return bool(self.failed or self.manual_action_required)
+
+
+def encode_storage_state_b64(storage_state_path: Path) -> str:
+    """Mengubah storage_state.json menjadi teks Base64 satu baris untuk GitHub Secret."""
+    if not storage_state_path.exists():
+        raise FileNotFoundError(
+            f"File sesi belum ada ({storage_state_path}). Jalankan 'python run.py login' dulu."
+        )
+    raw = storage_state_path.read_bytes()
+    # Pastikan JSON valid sebelum di-encode
+    json.loads(raw.decode("utf-8"))
+    return base64.b64encode(raw).decode("ascii")
+
+
+def decode_storage_state_b64(b64_text: str) -> bytes:
+    cleaned = "".join(b64_text.split())
+    decoded = base64.b64decode(cleaned)
+    json.loads(decoded.decode("utf-8"))
+    return decoded
+
+
+def _slugify(value: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]+", "_", value).strip("_") or "item"
+
+
+def _save_screenshot(page: Any, logs_dir: Path, label: str, logger: logging.Logger) -> Path | None:
+    try:
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        path = logs_dir / f"screenshot_{ts}_{_slugify(label)}.png"
+        page.screenshot(path=str(path), full_page=False)
+        logger.info("Screenshot disimpan: %s", path)
+        return path
+    except Exception as exc:
+        logger.warning("Gagal menyimpan screenshot (%s): %s", label, exc)
+        return None
+
+
+def _detect_blocker_reason(page: Any) -> str | None:
+    """Mendeteksi login gate atau CAPTCHA tanpa pernah mencoba melewatinya."""
+    current_url = (page.url or "").lower()
+    if "/login" in current_url:
+        return "Sesi TikTok belum login (halaman dialihkan ke /login)."
+
+    for selector in CAPTCHA_SELECTORS:
+        try:
+            locator = page.locator(selector).first
+            if locator.count() > 0 and locator.is_visible():
+                return (
+                    "TikTok menampilkan verifikasi keamanan / CAPTCHA. "
+                    "Jalankan 'python run.py login' di PC lalu perbarui GitHub Secret TIKTOK_STORAGE_STATE_B64."
+                )
+        except Exception:
+            continue
+
+    try:
+        body_text = page.locator("body").inner_text(timeout=3000).lower()
+    except Exception:
+        body_text = ""
+
+    login_phrases = [
+        "log in to tiktok",
+        "masuk ke tiktok",
+        "use qr code",
+        "gunakan kode qr",
+    ]
+    if any(phrase in body_text for phrase in login_phrases):
+        has_composer = False
+        for sel in MESSAGE_INPUT_SELECTORS[:3]:
+            try:
+                if page.locator(sel).count() > 0:
+                    has_composer = True
+                    break
+            except Exception:
+                continue
+        if not has_composer:
+            return (
+                "Sesi TikTok membutuhkan login ulang. "
+                "Jalankan 'python run.py login' lalu perbarui sesi GitHub Actions."
+            )
+
+    verify_phrases = [
+        "verify to continue",
+        "drag the slider to fit the puzzle",
+        "select 2 objects that are the same shape",
+        "verifikasi untuk melanjutkan",
+    ]
+    if any(phrase in body_text for phrase in verify_phrases):
+        return (
+            "TikTok menampilkan tantangan verifikasi/CAPTCHA. "
+            "Selesaikan secara manual lewat 'python run.py login' lalu ekspor ulang sesi."
+        )
+
+    return None
+
+
+def _launch_persistent_context(playwright: Any, cfg: AppConfig, force_visible: bool = False) -> Any:
+    cfg.profile_path.mkdir(parents=True, exist_ok=True)
+    kwargs: dict[str, Any] = {
+        "user_data_dir": str(cfg.profile_path),
+        "headless": False if force_visible else cfg.browser.headless,
+        "slow_mo": cfg.browser.slow_mo_ms,
+        "viewport": {"width": 1280, "height": 860},
+    }
+    channel = cfg.browser.channel.strip().lower()
+    if channel and channel != "chromium":
+        kwargs["channel"] = channel
+
+    context = playwright.chromium.launch_persistent_context(**kwargs)
+    context.set_default_timeout(cfg.browser.page_timeout_ms)
+    return context
+
+
+@contextmanager
+def _open_browser_context(
+    playwright: Any, cfg: AppConfig, logger: logging.Logger
+) -> Iterator[Any]:
+    """
+    Membuka konteks browser sesuai lingkungan:
+    - Jika env TIKTOK_STORAGE_STATE_B64 ada (GitHub Actions / cloud): pakai Chromium headless + storage_state.
+    - Jika berjalan lokal: pakai browser_profile persisten (atau storage_state.json jika CI=true).
+    """
+    state_b64 = os.environ.get("TIKTOK_STORAGE_STATE_B64", "").strip()
+    is_ci = os.environ.get("CI", "").lower() == "true"
+
+    if state_b64:
+        logger.info("Menggunakan sesi dari environment TIKTOK_STORAGE_STATE_B64 (mode cloud/CI).")
+        try:
+            decoded = decode_storage_state_b64(state_b64)
+        except Exception as exc:
+            raise ManualActionRequiredError(
+                f"Format secret TIKTOK_STORAGE_STATE_B64 tidak valid: {exc}"
+            ) from exc
+
+        tmp_file = tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".json", prefix="tiktok_state_", delete=False
+        )
+        tmp_path = Path(tmp_file.name)
+        try:
+            tmp_file.write(decoded)
+            tmp_file.close()
+            browser = playwright.chromium.launch(headless=True, slow_mo=cfg.browser.slow_mo_ms)
+            context = browser.new_context(
+                storage_state=str(tmp_path),
+                viewport={"width": 1280, "height": 860},
+                locale="en-US",
+            )
+            context.set_default_timeout(cfg.browser.page_timeout_ms)
+            try:
+                yield context
+            finally:
+                context.close()
+                browser.close()
+        finally:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return
+
+    if is_ci:
+        raise ManualActionRequiredError(
+            "Berjalan di CI/GitHub Actions tetapi secret TIKTOK_STORAGE_STATE_B64 belum diisi. "
+            "Login dulu di PC dengan 'python run.py login', lalu salin hasil 'python run.py export-session' ke GitHub Secrets."
+        )
+
+    context = _launch_persistent_context(playwright, cfg, force_visible=False)
+    try:
+        yield context
+    finally:
+        context.close()
+
+
+def run_interactive_login(cfg: AppConfig, logger: logging.Logger) -> None:
+    """Membuka browser persisten agar user bisa login ke TikTok Web & otomatis ekspor storage_state.json."""
+    from playwright.sync_api import sync_playwright
+
+    logger.info("Membuka browser untuk login manual ke TikTok Web...")
+    logger.info("Profil browser disimpan di: %s", cfg.profile_path)
+
+    with sync_playwright() as p:
+        context = _launch_persistent_context(p, cfg, force_visible=True)
+        try:
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(TIKTOK_MESSAGES_URL, wait_until="domcontentloaded")
+            print("\n" + "=" * 68)
+            print("LANGKAH LOGIN TIKTOK:")
+            print("1. Silakan login ke akun TikTok kamu di jendela browser yang terbuka.")
+            print("2. Jika muncul kode QR / OTP / verifikasi, selesaikan secara manual.")
+            print("3. Pastikan halaman Pesan (Messages) TikTok sudah tampil normal.")
+            print("4. Setelah selesai, kembali ke terminal ini lalu tekan ENTER.")
+            print("=" * 68 + "\n")
+            input("Tekan ENTER setelah login berhasil untuk menyimpan sesi & ekspor untuk GitHub...")
+            context.storage_state(path=str(cfg.storage_state_path))
+            logger.info("Sesi lokal & file GitHub storage_state.json tersimpan di: %s", cfg.storage_state_path)
+            print(f"\n[OK] Sesi disimpan ke: {cfg.storage_state_path}")
+            print("Jalankan 'python run.py export-session' atau buka Web Dashboard untuk menyalin secret GitHub.")
+        finally:
+            context.close()
+
+
+def _find_and_open_chat(page: Any, recipient: Recipient, logger: logging.Logger) -> bool:
+    """Mencari dan membuka percakapan teman di daftar DM TikTok Web."""
+    search_terms = recipient.search_terms
+    lowered_terms = [t.lower() for t in search_terms]
+
+    def try_click_visible_item() -> bool:
+        for selector in CHAT_LIST_ITEM_SELECTORS:
+            items = page.locator(selector)
+            count = items.count()
+            if count == 0:
+                continue
+            for idx in range(count):
+                item = items.nth(idx)
+                try:
+                    text = item.inner_text(timeout=1500).strip().lower()
+                except Exception:
+                    continue
+                if any(term in text for term in lowered_terms):
+                    item.scroll_into_view_if_needed()
+                    item.click()
+                    return True
+        return False
+
+    for attempt in range(5):
+        if try_click_visible_item():
+            logger.info("Chat untuk '%s' ditemukan di daftar pesan.", recipient.key)
+            return True
+        if attempt < 4:
+            try:
+                page.mouse.move(220, 420)
+                page.mouse.wheel(0, 500)
+                page.wait_for_timeout(700)
+            except Exception:
+                break
+
+    search_selectors = [
+        'input[placeholder*="Search"]',
+        'input[placeholder*="Cari"]',
+        '[data-e2e="search-user-input"]',
+    ]
+    for s_sel in search_selectors:
+        box = page.locator(s_sel).first
+        try:
+            if box.count() > 0 and box.is_visible():
+                box.click()
+                box.fill(search_terms[0])
+                page.wait_for_timeout(1200)
+                if try_click_visible_item():
+                    logger.info("Chat untuk '%s' ditemukan lewat pencarian.", recipient.key)
+                    return True
+        except Exception:
+            continue
+
+    for term in search_terms:
+        try:
+            candidate = page.get_by_text(term, exact=False).first
+            if candidate.count() > 0 and candidate.is_visible():
+                candidate.click()
+                logger.info("Chat untuk '%s' dibuka lewat pencocokan teks '%s'.", recipient.key, term)
+                return True
+        except Exception:
+            continue
+
+    return False
+
+
+def _find_message_input(page: Any) -> Any | None:
+    for selector in MESSAGE_INPUT_SELECTORS:
+        locator = page.locator(selector).first
+        try:
+            if locator.count() > 0 and locator.is_visible():
+                return locator
+        except Exception:
+            continue
+    return None
+
+
+def _send_message_in_open_chat(page: Any, message_text: str) -> None:
+    composer = _find_message_input(page)
+    if composer is None:
+        raise RuntimeError(
+            "Kotak input pesan tidak ditemukan. Pastikan chat terbuka dan kamu bisa mengirim DM ke teman ini."
+        )
+
+    composer.click()
+    page.wait_for_timeout(300)
+
+    lines = message_text.splitlines()
+    for idx, line in enumerate(lines):
+        if line:
+            page.keyboard.type(line, delay=25)
+        if idx < len(lines) - 1:
+            page.keyboard.press("Shift+Enter")
+
+    page.wait_for_timeout(400)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(1200)
+
+    try:
+        remaining = composer.inner_text(timeout=1000).strip()
+    except Exception:
+        remaining = ""
+
+    if remaining:
+        for send_sel in SEND_BUTTON_SELECTORS:
+            btn = page.locator(send_sel).first
+            try:
+                if btn.count() > 0 and btn.is_visible():
+                    btn.click()
+                    page.wait_for_timeout(1200)
+                    break
+            except Exception:
+                continue
+
+
+def run_send_streak(
+    cfg: AppConfig,
+    videos: list[str],
+    state: AppState,
+    logger: logging.Logger,
+    *,
+    dry_run: bool = False,
+    force: bool = False,
+    date_str: str | None = None,
+) -> SendSummary:
+    today = date_str or datetime.now().strftime("%Y-%m-%d")
+    summary = SendSummary(date_str=today, sent=[], skipped=[], failed=[])
+
+    recipients = cfg.enabled_recipients
+    if not recipients:
+        logger.warning(
+            "Tidak ada penerima yang aktif (enabled: true) di config.json. Tidak ada pesan yang dikirim."
+        )
+        return summary
+
+    pending: list[Recipient] = []
+    for rec in recipients:
+        if not force and state.is_sent_today(today, rec.key):
+            logger.info("Lewati '%s' (sudah terkirim hari ini %s).", rec.key, today)
+            summary.skipped.append(rec.key)
+        else:
+            pending.append(rec)
+
+    if not pending:
+        logger.info("Semua penerima aktif sudah menerima video streak hari ini (%s).", today)
+        return summary
+
+    if dry_run:
+        logger.info("=== MODE DRY-RUN (browser tidak dibuka, state tidak diubah) ===")
+        preview_state = AppState(
+            next_video_index=state.next_video_index,
+            daily_selected_video=dict(state.daily_selected_video),
+            used_random_urls=list(state.used_random_urls),
+            history=dict(state.history),
+        )
+        for rec in pending:
+            video_url = preview_state.pick_video(
+                videos, today, mode=cfg.rotation.mode, scope=cfg.rotation.scope
+            )
+            msg = cfg.build_message(rec, video_url)
+            logger.info("[DRY-RUN] Akan kirim ke '%s' (pencarian: %s):\n%s", rec.key, rec.search_terms, msg)
+            summary.sent.append(rec.key)
+        return summary
+
+    from playwright.sync_api import sync_playwright
+
+    logger.info("Memulai pengiriman streak tanggal %s untuk %d penerima.", today, len(pending))
+
+    try:
+        with sync_playwright() as p:
+            with _open_browser_context(p, cfg, logger) as context:
+                page = context.pages[0] if context.pages else context.new_page()
+                page.goto(TIKTOK_MESSAGES_URL, wait_until="domcontentloaded")
+                page.wait_for_timeout(4000)
+
+                blocker = _detect_blocker_reason(page)
+                if blocker:
+                    logger.error("AKSI MANUAL DIPERLUKAN: %s", blocker)
+                    if cfg.messaging.save_screenshots_on_error:
+                        _save_screenshot(page, cfg.logs_dir, "manual_action_required", logger)
+                    summary.manual_action_required = blocker
+                    return summary
+
+                for idx, rec in enumerate(pending):
+                    video_url = state.pick_video(
+                        videos, today, mode=cfg.rotation.mode, scope=cfg.rotation.scope
+                    )
+                    message_text = cfg.build_message(rec, video_url)
+                    logger.info("Memproses penerima '%s' -> %s", rec.key, video_url)
+
+                    try:
+                        found = _find_and_open_chat(page, rec, logger)
+                        if not found:
+                            raise RuntimeError(
+                                f"Chat untuk '{rec.key}' (kata kunci: {rec.search_terms}) tidak ditemukan di daftar pesan TikTok."
+                            )
+
+                        page.wait_for_timeout(1500)
+
+                        blocker = _detect_blocker_reason(page)
+                        if blocker:
+                            raise ManualActionRequiredError(blocker)
+
+                        _send_message_in_open_chat(page, message_text)
+
+                        blocker_after = _detect_blocker_reason(page)
+                        if blocker_after:
+                            raise ManualActionRequiredError(blocker_after)
+
+                        state.mark_result(today, rec.key, "sent", video_url)
+                        state.save(cfg.state_path)
+                        summary.sent.append(rec.key)
+                        logger.info("BERHASIL mengirim streak ke '%s'.", rec.key)
+
+                        if cfg.messaging.save_screenshots_on_success:
+                            _save_screenshot(page, cfg.logs_dir, f"sent_{rec.key}", logger)
+
+                    except ManualActionRequiredError as exc:
+                        logger.error("AKSI MANUAL DIPERLUKAN saat memproses '%s': %s", rec.key, exc)
+                        state.mark_result(today, rec.key, "failed", video_url, error=str(exc))
+                        state.save(cfg.state_path)
+                        if cfg.messaging.save_screenshots_on_error:
+                            _save_screenshot(page, cfg.logs_dir, f"blocked_{rec.key}", logger)
+                        summary.manual_action_required = str(exc)
+                        return summary
+
+                    except Exception as exc:
+                        logger.error("GAGAL mengirim ke '%s': %s", rec.key, exc)
+                        state.mark_result(today, rec.key, "failed", video_url, error=str(exc))
+                        state.save(cfg.state_path)
+                        summary.failed.append((rec.key, str(exc)))
+                        if cfg.messaging.save_screenshots_on_error:
+                            _save_screenshot(page, cfg.logs_dir, f"error_{rec.key}", logger)
+
+                    if idx < len(pending) - 1 and cfg.messaging.delay_between_recipients_seconds > 0:
+                        time.sleep(cfg.messaging.delay_between_recipients_seconds)
+    except ManualActionRequiredError as exc:
+        logger.error("AKSI MANUAL DIPERLUKAN: %s", exc)
+        summary.manual_action_required = str(exc)
+
+    return summary

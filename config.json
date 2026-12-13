@@ -1,0 +1,44 @@
+{
+  "browser": {
+    "channel": "chrome",
+    "headless": false,
+    "profile_dir": "browser_profile",
+    "slow_mo_ms": 120,
+    "page_timeout_ms": 30000
+  },
+  "schedule": {
+    "send_time": "00:00",
+    "timezone": "Asia/Makassar"
+  },
+  "rotation": {
+    "mode": "sequential",
+    "scope": "daily"
+  },
+  "messaging": {
+    "default_message_prefix": "Streak hari ini",
+    "delay_between_recipients_seconds": 5,
+    "save_screenshots_on_error": true,
+    "save_screenshots_on_success": false
+  },
+  "notifications": {
+    "windows_toast_on_error": true,
+    "windows_toast_on_success": false,
+    "discord_webhook_url": "",
+    "telegram_bot_token": "",
+    "telegram_chat_id": ""
+  },
+  "recipients": [
+    {
+      "username": "contoh_teman_1",
+      "display_name": "Nama Tampilan Teman 1",
+      "message_prefix": "",
+      "enabled": false
+    },
+    {
+      "username": "contoh_teman_2",
+      "display_name": "Nama Tampilan Teman 2",
+      "message_prefix": "Jangan sampai putus streaknya",
+      "enabled": false
+    }
+  ]
+}
