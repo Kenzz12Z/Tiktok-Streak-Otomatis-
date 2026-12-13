@@ -1,7 +1,18 @@
 # Daftar link video TikTok untuk dikirim ke chat streak (1 link per baris).
 # Baris kosong dan baris yang diawali '#' akan diabaikan.
-# Ganti contoh di bawah ini dengan link video TikTok pilihan kamu:
 
-https://www.tiktok.com/@tiktok/video/7106594312292453675
-https://www.tiktok.com/@tiktok/video/7000000000000000001
-https://www.tiktok.com/@tiktok/video/7000000000000000002
+https://www.tiktok.com/@eka.handayani293/video/7715730001311599873
+https://www.tiktok.com/@trishaaazia/video/7715719232515886343
+https://www.tiktok.com/@viorvincentfamily/video/7716885835936845076
+https://www.tiktok.com/@dianaurora93/video/7716480640279006472
+https://www.tiktok.com/@shellasaukia/video/7715853078246788359
+https://www.tiktok.com/@dubbers17/video/7709461517367872788
+https://www.tiktok.com/@hokky.tea/video/7711150294381399317
+https://www.tiktok.com/@footballfactssecond/video/7709016681741405447
+https://www.tiktok.com/@opalpalpale_/video/7689433052807826706
+https://www.tiktok.com/@marcel_vautrinn/video/7718464648072187149
+https://www.tiktok.com/@bebida.tailgate/video/7718518102442380557
+https://www.tiktok.com/@hitasita4/video/7700057810163240222
+https://www.tiktok.com/@abeltunes3/video/7708580895543872799
+https://www.tiktok.com/@safetyoff_/video/7718488482729053462
+https://www.tiktok.com/@arisvaraa/video/7718369047494036744

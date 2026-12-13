@@ -15,7 +15,7 @@
     "scope": "daily"
   },
   "messaging": {
-    "default_message_prefix": "Streak hari ini",
+    "default_message_prefix": "",
     "delay_between_recipients_seconds": 5,
     "save_screenshots_on_error": true,
     "save_screenshots_on_success": false
@@ -29,16 +29,64 @@
   },
   "recipients": [
     {
-      "username": "contoh_teman_1",
-      "display_name": "Nama Tampilan Teman 1",
+      "username": "js.kr.2",
+      "display_name": "cokks",
       "message_prefix": "",
-      "enabled": false
+      "enabled": true
     },
     {
-      "username": "contoh_teman_2",
-      "display_name": "Nama Tampilan Teman 2",
-      "message_prefix": "Jangan sampai putus streaknya",
-      "enabled": false
+      "username": "dwiknichol0",
+      "display_name": "dwk",
+      "message_prefix": "",
+      "enabled": true
+    },
+    {
+      "username": "paannpaaann",
+      "display_name": "Pan",
+      "message_prefix": "",
+      "enabled": true
+    },
+    {
+      "username": "kanhanee1",
+      "display_name": "kanhaa#01",
+      "message_prefix": "",
+      "enabled": true
+    },
+    {
+      "username": "diez_sigma",
+      "display_name": ":3",
+      "message_prefix": "",
+      "enabled": true
+    },
+    {
+      "username": "user619055849",
+      "display_name": "j###a",
+      "message_prefix": "",
+      "enabled": true
+    },
+    {
+      "username": "tathaa_wy",
+      "display_name": "Tata",
+      "message_prefix": "",
+      "enabled": true
+    },
+    {
+      "username": "e.aristya",
+      "display_name": "E.Aristya",
+      "message_prefix": "",
+      "enabled": true
+    },
+    {
+      "username": "nantakrisna16",
+      "display_name": "𝖓𝖆",
+      "message_prefix": "",
+      "enabled": true
+    },
+    {
+      "username": "mrtndeel20",
+      "display_name": "iyaadel🦒",
+      "message_prefix": "",
+      "enabled": true
     }
   ]
 }
