@@ -389,6 +389,128 @@ def _send_message_in_open_chat(page: Any, message_text: str) -> None:
                 continue
 
 
+def _open_share_menu(page: Any) -> bool:
+    share_selectors = [
+        '[data-e2e="share-icon"]',
+        '[data-e2e="share-btn"]',
+        '[data-e2e="browse-share-icon"]',
+        'button[aria-label*="Share" i]',
+    ]
+    for sel in share_selectors:
+        loc = page.locator(sel).first
+        try:
+            if loc.count() > 0 and loc.is_visible():
+                loc.click()
+                page.wait_for_timeout(1500)
+                if page.locator('[data-e2e="share-group"]').count() > 0:
+                    return True
+        except Exception:
+            continue
+    return page.locator('[data-e2e="share-group"]').count() > 0
+
+
+def _share_video_to_friend(page: Any, recipient: Recipient, logger: logging.Logger) -> bool:
+    """Membagikan kartu video langsung lewat menu Share -> teman di halaman video TikTok."""
+    if page.locator('[data-e2e="share-group"]').count() == 0:
+        if not _open_share_menu(page):
+            return False
+
+    group = page.locator('[data-e2e="share-group"]').first
+    excluded_e2e = {
+        "share-avatar",
+        "share-repost",
+        "share-copy",
+        "share-whatsapp",
+        "share-embed",
+        "share-facebook",
+        "share-telegram",
+        "share-twitter",
+        "share-linkedin",
+        "share-email",
+        "share-reddit",
+        "share-line",
+    }
+
+    target_username = recipient.normalized_username.lower()
+    lowered_terms = [t.lower() for t in recipient.search_terms]
+
+    def find_target() -> Any | None:
+        if target_username:
+            exact = group.locator(f'[data-e2e="share-{target_username}"]').first
+            try:
+                if exact.count() > 0:
+                    return exact
+            except Exception:
+                pass
+
+        items = group.locator('[data-e2e^="share-"]')
+        count = items.count()
+        for idx in range(count):
+            item = items.nth(idx)
+            try:
+                e2e_attr = (item.get_attribute("data-e2e") or "").lower()
+                if not e2e_attr or e2e_attr in excluded_e2e:
+                    continue
+                if target_username and e2e_attr == f"share-{target_username}":
+                    return item
+                text = (item.inner_text(timeout=1000) or "").strip().lower()
+                if text and any(term in text for term in lowered_terms):
+                    return item
+            except Exception:
+                continue
+        return None
+
+    target = find_target()
+    if target is None:
+        return False
+
+    target.scroll_into_view_if_needed()
+    target.click()
+    page.wait_for_timeout(1500)
+
+    # Jika muncul dialog konfirmasi tombol Send/Kirim, klik tombol tersebut
+    for send_sel in [
+        'div[role="dialog"] button:has-text("Send")',
+        'div[role="dialog"] button:has-text("Kirim")',
+        '[data-e2e="share-send-btn"]',
+    ]:
+        btn = page.locator(send_sel).first
+        try:
+            if btn.count() > 0 and btn.is_visible() and btn.is_enabled():
+                btn.click()
+                page.wait_for_timeout(1200)
+                break
+        except Exception:
+            continue
+
+    logger.info("Kartu video berhasil di-share ke '%s'.", recipient.key)
+    return True
+
+
+def _send_via_dm_fallback(
+    page: Any, cfg: AppConfig, rec: Recipient, video_url: str, logger: logging.Logger
+) -> None:
+    if "/messages" not in (page.url or "").lower():
+        page.goto(TIKTOK_MESSAGES_URL, wait_until="domcontentloaded")
+        page.wait_for_timeout(3500)
+
+    blocker = _detect_blocker_reason(page)
+    if blocker:
+        raise ManualActionRequiredError(blocker)
+
+    if not _find_and_open_chat(page, rec, logger):
+        raise RuntimeError(
+            f"Teman '{rec.key}' tidak ditemukan di menu Share maupun daftar DM TikTok."
+        )
+
+    page.wait_for_timeout(1200)
+    blocker = _detect_blocker_reason(page)
+    if blocker:
+        raise ManualActionRequiredError(blocker)
+
+    _send_message_in_open_chat(page, cfg.build_message(rec, video_url))
+
+
 def run_send_streak(
     cfg: AppConfig,
     videos: list[str],
@@ -446,38 +568,36 @@ def run_send_streak(
         with sync_playwright() as p:
             with _open_browser_context(p, cfg, logger) as context:
                 page = context.pages[0] if context.pages else context.new_page()
-                page.goto(TIKTOK_MESSAGES_URL, wait_until="domcontentloaded")
-                page.wait_for_timeout(4000)
-
-                blocker = _detect_blocker_reason(page)
-                if blocker:
-                    logger.error("AKSI MANUAL DIPERLUKAN: %s", blocker)
-                    if cfg.messaging.save_screenshots_on_error:
-                        _save_screenshot(page, cfg.logs_dir, "manual_action_required", logger)
-                    summary.manual_action_required = blocker
-                    return summary
+                loaded_video_url = ""
 
                 for idx, rec in enumerate(pending):
                     video_url = state.pick_video(
                         videos, today, mode=cfg.rotation.mode, scope=cfg.rotation.scope
                     )
-                    message_text = cfg.build_message(rec, video_url)
                     logger.info("Memproses penerima '%s' -> %s", rec.key, video_url)
 
                     try:
-                        found = _find_and_open_chat(page, rec, logger)
-                        if not found:
-                            raise RuntimeError(
-                                f"Chat untuk '{rec.key}' (kata kunci: {rec.search_terms}) tidak ditemukan di daftar pesan TikTok."
-                            )
-
-                        page.wait_for_timeout(1500)
+                        # Buka halaman video untuk Share kartu video langsung
+                        if loaded_video_url != video_url:
+                            page.goto(video_url, wait_until="domcontentloaded")
+                            try:
+                                page.wait_for_selector('[data-e2e="share-icon"]', timeout=15000)
+                            except Exception:
+                                page.wait_for_timeout(4000)
+                            loaded_video_url = video_url
 
                         blocker = _detect_blocker_reason(page)
                         if blocker:
                             raise ManualActionRequiredError(blocker)
 
-                        _send_message_in_open_chat(page, message_text)
+                        shared = _share_video_to_friend(page, rec, logger)
+                        if not shared:
+                            logger.info(
+                                "'%s' tidak tampil di daftar Share cepat; fallback ke DM langsung.",
+                                rec.key,
+                            )
+                            _send_via_dm_fallback(page, cfg, rec, video_url, logger)
+                            loaded_video_url = ""
 
                         blocker_after = _detect_blocker_reason(page)
                         if blocker_after:
