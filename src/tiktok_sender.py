@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import logging
 import os
@@ -70,20 +71,25 @@ class SendSummary:
 
 
 def encode_storage_state_b64(storage_state_path: Path) -> str:
-    """Mengubah storage_state.json menjadi teks Base64 satu baris untuk GitHub Secret."""
+    """Mengompresi (gzip) & mengubah storage_state.json menjadi Base64 satu baris (<48 KB untuk GitHub Secret)."""
     if not storage_state_path.exists():
         raise FileNotFoundError(
             f"File sesi belum ada ({storage_state_path}). Jalankan 'python run.py login' dulu."
         )
     raw = storage_state_path.read_bytes()
-    # Pastikan JSON valid sebelum di-encode
-    json.loads(raw.decode("utf-8"))
-    return base64.b64encode(raw).decode("ascii")
+    parsed = json.loads(raw.decode("utf-8"))
+    compact = json.dumps(parsed, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    compressed = gzip.compress(compact, compresslevel=9)
+    return "gz:" + base64.b64encode(compressed).decode("ascii")
 
 
 def decode_storage_state_b64(b64_text: str) -> bytes:
     cleaned = "".join(b64_text.split())
+    if cleaned.startswith("gz:"):
+        cleaned = cleaned[3:]
     decoded = base64.b64decode(cleaned)
+    if decoded.startswith(b"\x1f\x8b"):
+        decoded = gzip.decompress(decoded)
     json.loads(decoded.decode("utf-8"))
     return decoded
 
