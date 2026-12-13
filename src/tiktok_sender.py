@@ -411,11 +411,17 @@ def _open_share_menu(page: Any) -> bool:
 
 def _share_video_to_friend(page: Any, recipient: Recipient, logger: logging.Logger) -> bool:
     """Membagikan kartu video langsung lewat menu Share -> teman di halaman video TikTok."""
-    if page.locator('[data-e2e="share-group"]').count() == 0:
+    group = page.locator('[data-e2e="share-group"]').first
+    is_open = False
+    try:
+        is_open = group.count() > 0 and group.is_visible()
+    except Exception:
+        is_open = False
+
+    if not is_open:
         if not _open_share_menu(page):
             return False
-
-    group = page.locator('[data-e2e="share-group"]').first
+        group = page.locator('[data-e2e="share-group"]').first
     excluded_e2e = {
         "share-avatar",
         "share-repost",
@@ -508,7 +514,10 @@ def _send_via_dm_fallback(
     if blocker:
         raise ManualActionRequiredError(blocker)
 
-    _send_message_in_open_chat(page, cfg.build_message(rec, video_url))
+    msg = cfg.build_message(rec, video_url)
+    if msg == video_url:
+        msg = f"Sorry kalau kekirimnya link, soalnya lagi dikirim otomatis — kenz\n{video_url}"
+    _send_message_in_open_chat(page, msg)
 
 
 def run_send_streak(
