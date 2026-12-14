@@ -389,6 +389,16 @@ def _send_message_in_open_chat(page: Any, message_text: str) -> None:
                 continue
 
 
+def _share_menu_has_items(page: Any) -> bool:
+    try:
+        group = page.locator('[data-e2e="share-group"]').first
+        if group.count() == 0 or not group.is_visible():
+            return False
+        return group.locator('[data-e2e^="share-"]').count() > 0
+    except Exception:
+        return False
+
+
 def _open_share_menu(page: Any) -> bool:
     share_selectors = [
         '[data-e2e="share-icon"]',
@@ -399,29 +409,31 @@ def _open_share_menu(page: Any) -> bool:
     for sel in share_selectors:
         loc = page.locator(sel).first
         try:
-            if loc.count() > 0 and loc.is_visible():
-                loc.click()
-                page.wait_for_timeout(1500)
-                if page.locator('[data-e2e="share-group"]').count() > 0:
+            if loc.count() == 0 or not loc.is_visible():
+                continue
+            # TikTok Web membuka menu Share saat hover; klik saat sudah terbuka justru menutupnya
+            loc.hover()
+            for _ in range(6):
+                page.wait_for_timeout(450)
+                if _share_menu_has_items(page):
+                    return True
+            loc.click()
+            for _ in range(6):
+                page.wait_for_timeout(450)
+                if _share_menu_has_items(page):
                     return True
         except Exception:
             continue
-    return page.locator('[data-e2e="share-group"]').count() > 0
+    return _share_menu_has_items(page)
 
 
 def _share_video_to_friend(page: Any, recipient: Recipient, logger: logging.Logger) -> bool:
     """Membagikan kartu video langsung lewat menu Share -> teman di halaman video TikTok."""
-    group = page.locator('[data-e2e="share-group"]').first
-    is_open = False
-    try:
-        is_open = group.count() > 0 and group.is_visible()
-    except Exception:
-        is_open = False
-
-    if not is_open:
+    if not _share_menu_has_items(page):
         if not _open_share_menu(page):
             return False
-        group = page.locator('[data-e2e="share-group"]').first
+
+    group = page.locator('[data-e2e="share-group"]').first
     excluded_e2e = {
         "share-avatar",
         "share-repost",
@@ -490,6 +502,11 @@ def _share_video_to_friend(page: Any, recipient: Recipient, logger: logging.Logg
             continue
 
     logger.info("Kartu video berhasil di-share ke '%s'.", recipient.key)
+    try:
+        page.mouse.move(10, 10)
+        page.wait_for_timeout(400)
+    except Exception:
+        pass
     return True
 
 
