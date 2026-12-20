@@ -1,5 +1,5 @@
 {
-  "next_video_index": 8,
+  "next_video_index": 9,
   "daily_selected_video": {
     "2026-12-13": "https://www.tiktok.com/@eka.handayani293/video/7715730001311599873",
     "2026-12-14": "https://www.tiktok.com/@urdailystreaks/video/7691650742418951438",
@@ -8,7 +8,8 @@
     "2026-12-17": "https://www.tiktok.com/@urdailystreaks/video/7706892272549350670",
     "2026-12-18": "https://www.tiktok.com/@notaldrichh_/video/7718412789756300552",
     "2026-12-19": "https://www.tiktok.com/@_rsm4aan_/video/7676186446260178184",
-    "2026-12-20": "https://www.tiktok.com/@20.peacelo0v/video/7684602174180969735"
+    "2026-12-20": "https://www.tiktok.com/@20.peacelo0v/video/7684602174180969735",
+    "2026-12-21": "https://www.tiktok.com/@fluverysc/video/7432321872668249350"
   },
   "used_random_urls": [],
   "history": {
@@ -505,6 +506,68 @@
         "status": "sent",
         "video_url": "https://www.tiktok.com/@20.peacelo0v/video/7684602174180969735",
         "timestamp": "2026-12-20T00:26:58",
+        "error": ""
+      }
+    },
+    "2026-12-21": {
+      "js.kr.2": {
+        "status": "sent",
+        "video_url": "https://www.tiktok.com/@fluverysc/video/7432321872668249350",
+        "timestamp": "2026-12-21T00:44:21",
+        "error": ""
+      },
+      "dwiknichol0": {
+        "status": "sent",
+        "video_url": "https://www.tiktok.com/@fluverysc/video/7432321872668249350",
+        "timestamp": "2026-12-21T00:44:36",
+        "error": ""
+      },
+      "paannpaaann": {
+        "status": "sent",
+        "video_url": "https://www.tiktok.com/@fluverysc/video/7432321872668249350",
+        "timestamp": "2026-12-21T00:44:51",
+        "error": ""
+      },
+      "kanhanee1": {
+        "status": "sent",
+        "video_url": "https://www.tiktok.com/@fluverysc/video/7432321872668249350",
+        "timestamp": "2026-12-21T00:45:07",
+        "error": ""
+      },
+      "diez_sigma": {
+        "status": "sent",
+        "video_url": "https://www.tiktok.com/@fluverysc/video/7432321872668249350",
+        "timestamp": "2026-12-21T00:45:23",
+        "error": ""
+      },
+      "user619055849": {
+        "status": "sent",
+        "video_url": "https://www.tiktok.com/@fluverysc/video/7432321872668249350",
+        "timestamp": "2026-12-21T00:45:39",
+        "error": ""
+      },
+      "tathaa_wy": {
+        "status": "sent",
+        "video_url": "https://www.tiktok.com/@fluverysc/video/7432321872668249350",
+        "timestamp": "2026-12-21T00:45:52",
+        "error": ""
+      },
+      "e.aristya": {
+        "status": "sent",
+        "video_url": "https://www.tiktok.com/@fluverysc/video/7432321872668249350",
+        "timestamp": "2026-12-21T00:46:11",
+        "error": ""
+      },
+      "nantakrisna16": {
+        "status": "sent",
+        "video_url": "https://www.tiktok.com/@fluverysc/video/7432321872668249350",
+        "timestamp": "2026-12-21T00:46:28",
+        "error": ""
+      },
+      "mrtndeel20": {
+        "status": "sent",
+        "video_url": "https://www.tiktok.com/@fluverysc/video/7432321872668249350",
+        "timestamp": "2026-12-21T00:46:46",
         "error": ""
       }
     }
