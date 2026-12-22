@@ -32,31 +32,31 @@
       "username": "js.kr.2",
       "display_name": "cokks",
       "message_prefix": "",
-      "enabled": true
+      "enabled": false
     },
     {
       "username": "dwiknichol0",
       "display_name": "dwk",
       "message_prefix": "",
-      "enabled": true
+      "enabled": false
     },
     {
       "username": "paannpaaann",
       "display_name": "Pan",
       "message_prefix": "",
-      "enabled": true
+      "enabled": false
     },
     {
       "username": "kanhanee1",
       "display_name": "kanhaa#01",
       "message_prefix": "",
-      "enabled": true
+      "enabled": false 
     },
     {
       "username": "diez_sigma",
       "display_name": ":3",
       "message_prefix": "",
-      "enabled": true
+      "enabled": false 
     },
     {
       "username": "user619055849",
@@ -68,25 +68,25 @@
       "username": "tathaa_wy",
       "display_name": "Tata",
       "message_prefix": "",
-      "enabled": true
+      "enabled": false
     },
     {
       "username": "e.aristya",
       "display_name": "E.Aristya",
       "message_prefix": "",
-      "enabled": true
+      "enabled": false
     },
     {
       "username": "nantakrisna16",
       "display_name": "𝖓𝖆",
       "message_prefix": "",
-      "enabled": true
+      "enabled": false 
     },
     {
       "username": "mrtndeel20",
       "display_name": "iyaadel🦒",
       "message_prefix": "",
-      "enabled": true
+      "enabled": false
     }
   ]
 }
