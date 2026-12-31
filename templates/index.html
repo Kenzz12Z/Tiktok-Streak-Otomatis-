@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Streak Sender — Panel Jadwal 00:00</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%231c1b18'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%23b84327' stroke-width='3'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="brand-block">
+        <span class="kicker">TIKTOK STREAK · GITHUB ACTIONS</span>
+        <h1>Panel Pengirim 00:00</h1>
+      </div>
+      <div class="masthead-right">
+        <div class="clock-box">
+          <span class="clock-label">MENUJU 00:00</span>
+          <strong id="countdown" class="mono">--:--:--</strong>
+        </div>
+        <button id="btn-dry-run" class="btn btn-primary" type="button">Simulasi Kirim</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="banner" class="banner hidden" role="status"></div>
+
+    <section class="summary-strip" aria-label="Ringkasan status">
+      <div class="metric">
+        <span class="metric-label">Penerima Aktif</span>
+        <strong id="stat-recipients" class="metric-val">-</strong>
+      </div>
+      <div class="metric">
+        <span class="metric-label">Antrean Video</span>
+        <strong id="stat-videos" class="metric-val">-</strong>
+      </div>
+      <div class="metric">
+        <span class="metric-label">Sesi GitHub</span>
+        <strong id="stat-session" class="metric-val">-</strong>
+      </div>
+      <div class="metric">
+        <span class="metric-label">Jadwal Cron</span>
+        <strong id="stat-cron" class="metric-val mono">-</strong>
+      </div>
+    </section>
+
+    <div class="workspace-grid">
+      <div class="col-main">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Daftar Teman Streak</h2>
+              <p class="panel-sub">Isi nama sesuai yang muncul di daftar DM TikTok Web agar pencarian chat akurat.</p>
+            </div>
+            <span id="today-label" class="tag mono"></span>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Akun & Nama di DM</th>
+                  <th>Pesan Pembuka</th>
+                  <th>Hari Ini</th>
+                  <th class="align-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="recipients-body">
+                <tr><td colspan="4" class="muted">Memuat daftar penerima...</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <form id="form-recipient" class="inline-form">
+            <input id="inp-username" type="text" placeholder="Username (tanpa @)" autocomplete="off" />
+            <input id="inp-display" type="text" placeholder="Nama tampilan di DM" autocomplete="off" />
+            <input id="inp-prefix" type="text" placeholder="Pesan khusus (opsional)" autocomplete="off" />
+            <button class="btn btn-dark" type="submit">Tambah Teman</button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Antrean Link Video</h2>
+              <p class="panel-sub">Link dikirim bergantian setiap hari dari <code>videos.txt</code>.</p>
+            </div>
+          </div>
+
+          <form id="form-video" class="video-form">
+            <input id="inp-video-url" type="url" placeholder="Tempel link video TikTok (https://www.tiktok.com/... atau https://vt.tiktok.com/...)" required />
+            <button class="btn btn-dark" type="submit">Tambah Link</button>
+          </form>
+
+          <ol id="videos-list" class="video-list"></ol>
+
+          <form id="form-rotation" class="settings-row">
+            <label class="field">
+              <span>Mode Rotasi</span>
+              <select id="sel-mode">
+                <option value="sequential">Berurutan (1, 2, 3...)</option>
+                <option value="random">Acak tanpa ulang</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Cakupan Video</span>
+              <select id="sel-scope">
+                <option value="daily">1 video sama untuk semua teman / hari</option>
+                <option value="per_send">Video berbeda tiap penerima</option>
+              </select>
+            </label>
+            <label class="field field-grow">
+              <span>Pesan Pembuka Default</span>
+              <input id="inp-default-prefix" type="text" placeholder="Contoh: Streak hari ini" />
+            </label>
+            <button class="btn btn-outline" type="submit">Simpan Pengaturan</button>
+          </form>
+        </section>
+      </div>
+
+      <aside class="col-side">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Otomatisasi GitHub (PC Mati)</h2>
+              <p class="panel-sub">Berjalan di server GitHub Actions setiap 00:00 lewat <code>.github/workflows/streak.yml</code>.</p>
+            </div>
+          </div>
+
+          <div class="field-stack">
+            <label class="field">
+              <span>Zona Waktu Pengiriman 00:00</span>
+              <div class="tz-row">
+                <select id="sel-timezone"></select>
+                <button id="btn-save-tz" class="btn btn-outline" type="button">Terapkan</button>
+              </div>
+            </label>
+
+            <div class="session-box">
+              <div class="session-head">
+                <span class="field-title">Sesi Login TikTok</span>
+                <span id="session-badge" class="badge">Mengecek...</span>
+              </div>
+              <p id="session-help" class="small-note"></p>
+              <div class="session-actions">
+                <button id="btn-copy-secret" class="btn btn-primary" type="button" disabled>Salin Secret GitHub</button>
+              </div>
+            </div>
+
+            <div class="steps-box">
+              <span class="field-title">Langkah Deploy ke GitHub (Sekali Saja)</span>
+              <ol class="deploy-steps">
+                <li>Login sekali di PC: <code>.\.venv\Scripts\python.exe run.py login</code></li>
+                <li>Buat repository <strong>Private</strong> baru di GitHub, lalu push folder proyek ini.</li>
+                <li>Buka <em>Settings &rarr; Secrets and variables &rarr; Actions</em>, tambah secret bernama <code>TIKTOK_STORAGE_STATE_B64</code> dengan isi dari tombol <strong>Salin Secret GitHub</strong> di atas.</li>
+                <li>Buka tab <em>Actions &rarr; TikTok Streak Daily Sender &rarr; Run workflow</em> untuk uji coba.</li>
+              </ol>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Log & Hasil Simulasi</h2>
+              <p class="panel-sub">Catatan eksekusi terakhir dari folder <code>logs/</code>.</p>
+            </div>
+            <button id="btn-refresh" class="btn btn-ghost" type="button">Muat Ulang</button>
+          </div>
+          <pre id="log-output" class="log-box mono">Belum ada catatan log.</pre>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

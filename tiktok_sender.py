@@ -20,6 +20,7 @@ from .state import AppState
 TIKTOK_MESSAGES_URL = "https://www.tiktok.com/messages"
 
 CHAT_LIST_ITEM_SELECTORS = [
+    '[data-e2e="dm-new-conversation-item"]',
     '[data-e2e="chat-list-item"]',
     'div[class*="DivItemWrapper"]',
     'div[class*="ChatListItem"]',
@@ -292,12 +293,63 @@ def run_interactive_login(cfg: AppConfig, logger: logging.Logger) -> None:
             context.close()
 
 
-def _find_and_open_chat(page: Any, recipient: Recipient, logger: logging.Logger) -> bool:
-    """Mencari dan membuka percakapan teman di daftar DM TikTok Web."""
-    search_terms = recipient.search_terms
-    lowered_terms = [t.lower() for t in search_terms]
+def _verify_active_chat(page: Any, recipient: Recipient, logger: logging.Logger) -> bool:
+    """Memastikan chat yang sedang terbuka benar-benar milik penerima (cegah salah kirim)."""
+    expected_user = recipient.normalized_username.lower()
+    expected_name = recipient.display_name.strip().lower()
 
-    def try_click_visible_item() -> bool:
+    active_user = ""
+    active_name = ""
+    try:
+        uid_loc = page.locator('[data-e2e="dm-new-chatbox"] [data-e2e="chat-uniqueid"], [data-e2e="chat-uniqueid"]').first
+        if uid_loc.count() > 0:
+            active_user = uid_loc.inner_text(timeout=1500).strip().lstrip("@").lower()
+    except Exception:
+        pass
+
+    try:
+        nick_loc = page.locator('[data-e2e="dm-new-chatbox"] [data-e2e="dm-new-chat-nickname"], [data-e2e="dm-new-chat-nickname"]').first
+        if nick_loc.count() > 0:
+            active_name = nick_loc.inner_text(timeout=1500).strip().lower()
+    except Exception:
+        pass
+
+    if expected_user and active_user:
+        if active_user == expected_user:
+            return True
+        logger.warning(
+            "Chat aktif bukan '%s' (terbuka: '@%s' / '%s'). Batal kirim demi keamanan.",
+            expected_user,
+            active_user,
+            active_name,
+        )
+        return False
+
+    if expected_name and active_name:
+        if expected_name == active_name or expected_name in active_name:
+            return True
+        logger.warning(
+            "Nama chat aktif '%s' tidak cocok dengan '%s'. Batal kirim.",
+            active_name,
+            expected_name,
+        )
+        return False
+
+    return False
+
+
+def _find_and_open_chat(page: Any, recipient: Recipient, logger: logging.Logger) -> bool:
+    """Mencari dan membuka percakapan teman di daftar DM TikTok Web dengan verifikasi ketat."""
+    try:
+        page.wait_for_selector('[data-e2e="dm-new-conversation-item"]', timeout=12000)
+    except Exception:
+        pass
+
+    expected_user = recipient.normalized_username.lower()
+    expected_name = recipient.display_name.strip().lower()
+    lowered_terms = [t.lower() for t in recipient.search_terms if t.strip()]
+
+    def try_click_dm_item() -> bool:
         for selector in CHAT_LIST_ITEM_SELECTORS:
             items = page.locator(selector)
             count = items.count()
@@ -306,54 +358,52 @@ def _find_and_open_chat(page: Any, recipient: Recipient, logger: logging.Logger)
             for idx in range(count):
                 item = items.nth(idx)
                 try:
-                    text = item.inner_text(timeout=1500).strip().lower()
+                    nick_loc = item.locator('[data-e2e="dm-new-conversation-nickname"]').first
+                    if nick_loc.count() > 0:
+                        nick_text = nick_loc.inner_text(timeout=1000).strip().lower()
+                    else:
+                        nick_text = item.inner_text(timeout=1000).strip().lower()
                 except Exception:
                     continue
-                if any(term in text for term in lowered_terms):
+
+                if not nick_text:
+                    continue
+
+                matched = False
+                if expected_name and (nick_text == expected_name or expected_name in nick_text):
+                    matched = True
+                elif expected_user and (nick_text == expected_user or expected_user in nick_text):
+                    matched = True
+                elif any(term == nick_text for term in lowered_terms):
+                    matched = True
+
+                if matched:
                     item.scroll_into_view_if_needed()
                     item.click()
-                    return True
+                    page.wait_for_timeout(1200)
+                    if _verify_active_chat(page, recipient, logger):
+                        logger.info("Chat untuk '%s' terverifikasi & terbuka.", recipient.key)
+                        return True
         return False
 
-    for attempt in range(5):
-        if try_click_visible_item():
-            logger.info("Chat untuk '%s' ditemukan di daftar pesan.", recipient.key)
+    # Cari di daftar percakapan DM sambil scroll container list ke bawah
+    for attempt in range(6):
+        if try_click_dm_item():
             return True
-        if attempt < 4:
+        if attempt < 5:
             try:
-                page.mouse.move(220, 420)
-                page.mouse.wheel(0, 500)
+                list_loc = page.locator('[data-e2e="dm-new-conversation-list"]').first
+                if list_loc.count() > 0:
+                    box = list_loc.bounding_box()
+                    if box:
+                        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                        page.mouse.wheel(0, 500)
+                else:
+                    page.mouse.move(260, 420)
+                    page.mouse.wheel(0, 500)
                 page.wait_for_timeout(700)
             except Exception:
                 break
-
-    search_selectors = [
-        'input[placeholder*="Search"]',
-        'input[placeholder*="Cari"]',
-        '[data-e2e="search-user-input"]',
-    ]
-    for s_sel in search_selectors:
-        box = page.locator(s_sel).first
-        try:
-            if box.count() > 0 and box.is_visible():
-                box.click()
-                box.fill(search_terms[0])
-                page.wait_for_timeout(1200)
-                if try_click_visible_item():
-                    logger.info("Chat untuk '%s' ditemukan lewat pencarian.", recipient.key)
-                    return True
-        except Exception:
-            continue
-
-    for term in search_terms:
-        try:
-            candidate = page.get_by_text(term, exact=False).first
-            if candidate.count() > 0 and candidate.is_visible():
-                candidate.click()
-                logger.info("Chat untuk '%s' dibuka lewat pencocokan teks '%s'.", recipient.key, term)
-                return True
-        except Exception:
-            continue
 
     return False
 
@@ -613,6 +663,7 @@ def run_send_streak(
             with _open_browser_context(p, cfg, logger) as context:
                 page = context.pages[0] if context.pages else context.new_page()
                 loaded_video_url = ""
+                share_menu_available = True
 
                 for idx, rec in enumerate(pending):
                     video_url = state.pick_video(
@@ -621,23 +672,26 @@ def run_send_streak(
                     logger.info("Memproses penerima '%s' -> %s", rec.key, video_url)
 
                     try:
-                        # Buka halaman video untuk Share kartu video langsung
-                        if loaded_video_url != video_url:
-                            page.goto(video_url, wait_until="domcontentloaded")
-                            try:
-                                page.wait_for_selector('[data-e2e="share-icon"]', timeout=15000)
-                            except Exception:
-                                page.wait_for_timeout(4000)
-                            loaded_video_url = video_url
+                        shared = False
+                        if share_menu_available:
+                            if loaded_video_url != video_url:
+                                page.goto(video_url, wait_until="domcontentloaded")
+                                try:
+                                    page.wait_for_selector('[data-e2e="share-icon"]', timeout=10000)
+                                except Exception:
+                                    share_menu_available = False
+                                loaded_video_url = video_url
 
-                        blocker = _detect_blocker_reason(page)
-                        if blocker:
-                            raise ManualActionRequiredError(blocker)
+                            blocker = _detect_blocker_reason(page)
+                            if blocker:
+                                raise ManualActionRequiredError(blocker)
 
-                        shared = _share_video_to_friend(page, rec, logger)
+                            if share_menu_available:
+                                shared = _share_video_to_friend(page, rec, logger)
+
                         if not shared:
                             logger.info(
-                                "'%s' tidak tampil di daftar Share cepat; fallback ke DM langsung.",
+                                "'%s' tidak tampil di daftar Share cepat; langsung kirim lewat DM.",
                                 rec.key,
                             )
                             _send_via_dm_fallback(page, cfg, rec, video_url, logger)
